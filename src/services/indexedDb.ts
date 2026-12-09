@@ -4,7 +4,44 @@
  * Guarantees zero network dependencies and complete offline persistence.
  */
 
-import { WardrobeItem, DaySchedule, DressCode, UserProfile, GenderType } from '../types/wardrobe';
+import {
+  WardrobeItem,
+  DaySchedule,
+  DressCode,
+  UserProfile,
+  GenderType,
+  GarmentSubCategory,
+  isValidSubCategory,
+  inferCategoryFromSubCategory,
+} from '../types/wardrobe';
+
+function normalizeWardrobeItem(item: WardrobeItem): WardrobeItem {
+  const safeSubCategory: GarmentSubCategory = isValidSubCategory(item.subCategory)
+    ? item.subCategory
+    : 'formal_shirt';
+  const expectedCategory = inferCategoryFromSubCategory(safeSubCategory);
+  if (
+    item.subCategory === safeSubCategory &&
+    item.category === expectedCategory &&
+    Boolean(item.userId)
+  ) {
+    return item;
+  }
+  return {
+    ...item,
+    userId: item.userId || 'user_default',
+    subCategory: safeSubCategory,
+    category: expectedCategory,
+  };
+}
+
+export const STORAGE_KEYS = {
+  THEME: 'sartorial_theme',
+  ACTIVE_USER_ID: 'sartorial_active_user_id',
+  DUAL_SEEDED: 'sartorial_dual_seeded',
+  SAVED_LOOKS: 'sartorial_saved_looks_v1',
+  FIT_CHECKS: 'sartorial_fit_checks_v1',
+} as const;
 
 const DB_NAME = 'sartorial_wardrobe_db';
 const DB_VERSION = 2;
@@ -195,7 +232,7 @@ class WardrobeDatabase {
             userStore.put(DEFAULT_USER);
             userStore.put(DEFAULT_FEMALE_USER);
             try {
-              localStorage.setItem('sartorial_dual_seeded', '1');
+              localStorage.setItem(STORAGE_KEYS.DUAL_SEEDED, '1');
             } catch {
               // ignore storage restrictions
             }
@@ -236,7 +273,7 @@ class WardrobeDatabase {
             // One-time upgrade for existing single-profile users so Men & Women both have accounts
             const alreadyDualSeeded = (() => {
               try {
-                return localStorage.getItem('sartorial_dual_seeded') === '1';
+                return localStorage.getItem(STORAGE_KEYS.DUAL_SEEDED) === '1';
               } catch {
                 return true;
               }
@@ -256,7 +293,7 @@ class WardrobeDatabase {
                 updated.unshift(DEFAULT_USER);
               }
               try {
-                localStorage.setItem('sartorial_dual_seeded', '1');
+                localStorage.setItem(STORAGE_KEYS.DUAL_SEEDED, '1');
               } catch {
                 // ignore
               }
@@ -320,10 +357,9 @@ class WardrobeDatabase {
       const request = store.getAll();
 
       request.onsuccess = () => {
-        const allItems = ((request.result || []) as WardrobeItem[]).map((i) => ({
-          ...i,
-          userId: i.userId || DEFAULT_USER.id,
-        }));
+        const allItems = ((request.result || []) as WardrobeItem[]).map((i) =>
+          normalizeWardrobeItem(i)
+        );
         allItems.sort((a, b) => b.createdAt - a.createdAt);
         resolve(allItems);
       };
@@ -339,13 +375,13 @@ class WardrobeDatabase {
       const request = store.getAll();
 
       request.onsuccess = () => {
-        const allItems = (request.result || []) as WardrobeItem[];
-        // Assign items missing userId to default user for backward compatibility
-        allItems.forEach((i) => {
-          if (!i.userId) {
-            i.userId = DEFAULT_USER.id;
-            store.put(i);
+        const rawItems = (request.result || []) as WardrobeItem[];
+        const allItems = rawItems.map((raw) => {
+          const normalized = normalizeWardrobeItem(raw);
+          if (normalized !== raw) {
+            store.put(normalized);
           }
+          return normalized;
         });
 
         const userItems = allItems.filter((i) => (i.userId || DEFAULT_USER.id) === userId);
@@ -358,37 +394,40 @@ class WardrobeDatabase {
 
   async addItem(item: WardrobeItem): Promise<WardrobeItem> {
     const db = await this.init();
+    const normalized = normalizeWardrobeItem(item);
     return new Promise((resolve, reject) => {
       const tx = db.transaction('wardrobe_items', 'readwrite');
       const store = tx.objectStore('wardrobe_items');
-      const request = store.add(item);
+      const request = store.add(normalized);
 
-      request.onsuccess = () => resolve(item);
+      request.onsuccess = () => resolve(normalized);
       request.onerror = () => reject(request.error);
     });
   }
 
   async addMultipleItems(items: WardrobeItem[]): Promise<WardrobeItem[]> {
     const db = await this.init();
+    const normalizedItems = items.map((item) => normalizeWardrobeItem(item));
     return new Promise((resolve, reject) => {
       const tx = db.transaction('wardrobe_items', 'readwrite');
       const store = tx.objectStore('wardrobe_items');
 
-      items.forEach((item) => store.put(item));
+      normalizedItems.forEach((item) => store.put(item));
 
-      tx.oncomplete = () => resolve(items);
+      tx.oncomplete = () => resolve(normalizedItems);
       tx.onerror = () => reject(tx.error);
     });
   }
 
   async updateItem(item: WardrobeItem): Promise<WardrobeItem> {
     const db = await this.init();
+    const normalized = normalizeWardrobeItem(item);
     return new Promise((resolve, reject) => {
       const tx = db.transaction('wardrobe_items', 'readwrite');
       const store = tx.objectStore('wardrobe_items');
-      const request = store.put(item);
+      const request = store.put(normalized);
 
-      request.onsuccess = () => resolve(item);
+      request.onsuccess = () => resolve(normalized);
       request.onerror = () => reject(request.error);
     });
   }
@@ -550,25 +589,68 @@ class WardrobeDatabase {
     });
   }
 
-  // Reset entire database to pristine fresh state
+  // Reset entire persisted database and localStorage state back to clean defaults
   async resetToDefaults(): Promise<void> {
     const db = await this.init();
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (reason: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(reason instanceof Error ? reason : new Error(String(reason || 'Reset transaction failed.')));
+      };
+
       try {
-        const tx = db.transaction(['user_schedules', 'dress_codes', 'user_profiles'], 'readwrite');
+        const storeNames = [
+          'wardrobe_items',
+          'user_schedules',
+          'weekly_schedule',
+          'dress_codes',
+          'user_profiles',
+        ] as const;
+
+        const tx = db.transaction([...storeNames], 'readwrite');
+        const itemsStore = tx.objectStore('wardrobe_items');
         const schedStore = tx.objectStore('user_schedules');
+        const legacySchedStore = tx.objectStore('weekly_schedule');
         const dressStore = tx.objectStore('dress_codes');
         const userStore = tx.objectStore('user_profiles');
+
+        itemsStore.clear();
         schedStore.clear();
+        legacySchedStore.clear();
         dressStore.clear();
         userStore.clear();
+
         userStore.put(DEFAULT_USER);
         userStore.put(DEFAULT_FEMALE_USER);
         DEFAULT_DRESS_CODES.forEach((dc) => dressStore.put(dc));
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+
+        tx.oncomplete = () => {
+          if (settled) return;
+          try {
+            if (typeof localStorage !== 'undefined') {
+              Object.values(STORAGE_KEYS).forEach((key) => {
+                localStorage.removeItem(key);
+              });
+              localStorage.setItem(STORAGE_KEYS.DUAL_SEEDED, '1');
+            }
+            settled = true;
+            resolve();
+          } catch (storageErr) {
+            fail(storageErr);
+          }
+        };
+
+        tx.onerror = () => {
+          fail(tx.error || new Error('Failed to reset persisted wardrobe stores.'));
+        };
+
+        tx.onabort = () => {
+          fail(tx.error || new Error('Wardrobe reset transaction was aborted.'));
+        };
       } catch (e) {
-        resolve();
+        fail(e);
       }
     });
   }

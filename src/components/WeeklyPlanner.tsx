@@ -44,7 +44,7 @@ import {
   generateCoupleOutfits,
   CustomOutfitOverrides,
 } from '../services/outfitEngine';
-import { DEFAULT_DRESS_CODES, DEFAULT_WEEKLY_SCHEDULE } from '../services/indexedDb';
+import { DEFAULT_DRESS_CODES, DEFAULT_WEEKLY_SCHEDULE, STORAGE_KEYS } from '../services/indexedDb';
 import {
   ATHLETIC_FIT_RULES,
   PUNE_CATEGORY_GUIDES,
@@ -60,6 +60,8 @@ type PlannerMode = 'solo' | 'couple';
 interface SavedLook {
   id: string;
   userId: string;
+  maleUserId?: string;
+  femaleUserId?: string;
   mode: PlannerMode;
   occasionId: string;
   occasionName: string;
@@ -70,6 +72,25 @@ interface SavedLook {
   maleOverrides?: CustomOutfitOverrides;
   femaleOverrides?: CustomOutfitOverrides;
   createdAt: number;
+}
+
+function overridesBelongToWardrobe(
+  overrides: CustomOutfitOverrides | undefined,
+  items: WardrobeItem[]
+): boolean {
+  if (!overrides) return false;
+  const itemIds = new Set(items.map((item) => item.id));
+  const specifiedIds = [
+    overrides.topId,
+    overrides.bottomId,
+    overrides.footwearId,
+    overrides.beltId,
+    overrides.watchId,
+    overrides.socksId,
+  ].filter((id): id is string => Boolean(id));
+
+  if (specifiedIds.length === 0) return false;
+  return specifiedIds.every((id) => itemIds.has(id));
 }
 
 interface WeeklyPlannerProps {
@@ -90,8 +111,8 @@ interface WeeklyPlannerProps {
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const SAVED_LOOKS_KEY = 'sartorial_saved_looks_v1';
-const FIT_CHECKS_KEY = 'sartorial_fit_checks_v1';
+const SAVED_LOOKS_KEY = STORAGE_KEYS.SAVED_LOOKS;
+const FIT_CHECKS_KEY = STORAGE_KEYS.FIT_CHECKS;
 
 const ScoreRing: React.FC<{ score: number; size?: number; label?: string }> = ({
   score,
@@ -270,7 +291,9 @@ export const WeeklyPlanner: React.FC<WeeklyPlannerProps> = ({
   const [savedLooks, setSavedLooks] = useState<SavedLook[]>(() => {
     try {
       const raw = localStorage.getItem(SAVED_LOOKS_KEY);
-      return raw ? (JSON.parse(raw) as SavedLook[]) : [];
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as SavedLook[]) : [];
     } catch {
       return [];
     }
@@ -710,14 +733,16 @@ export const WeeklyPlanner: React.FC<WeeklyPlannerProps> = ({
       setSavedLooks(next);
       localStorage.setItem(SAVED_LOOKS_KEY, JSON.stringify(next));
       showToast('Look saved to your favorites');
-    } else if (plannerMode === 'couple' && currentCoupleOutfit) {
+    } else if (plannerMode === 'couple' && currentCoupleOutfit && selectedMaleUser && selectedFemaleUser) {
       const look: SavedLook = {
         id: `look_${Date.now()}`,
-        userId: `${selectedMaleUser?.id || ''}_${selectedFemaleUser?.id || ''}`,
+        userId: `${selectedMaleUser.id}::${selectedFemaleUser.id}`,
+        maleUserId: selectedMaleUser.id,
+        femaleUserId: selectedFemaleUser.id,
         mode: 'couple',
         occasionId: activeDressCode.id,
         occasionName: activeDressCode.name,
-        title: `${activeDressCode.name} · ${currentCoupleOutfit.strategy}`,
+        title: `${selectedMaleUser.name} & ${selectedFemaleUser.name} · ${activeDressCode.name} · ${currentCoupleOutfit.strategy}`,
         score: currentCoupleOutfit.coupleScore,
         swatches: currentCoupleOutfit.sharedPalette.slice(0, 4).map((s) => s.hex),
         maleOverrides: {
@@ -741,22 +766,65 @@ export const WeeklyPlanner: React.FC<WeeklyPlannerProps> = ({
       const next = [look, ...savedLooks].slice(0, 12);
       setSavedLooks(next);
       localStorage.setItem(SAVED_LOOKS_KEY, JSON.stringify(next));
-      showToast('Couple look saved to favorites');
+      showToast(`Couple look saved for ${selectedMaleUser.name} & ${selectedFemaleUser.name}`);
     }
   };
 
   const handleApplySavedLook = (look: SavedLook) => {
-    setPlannerMode(look.mode);
-    setSelectedOccasionId(look.occasionId);
     if (look.mode === 'solo') {
+      const targetUser = users.find((u) => u.id === look.userId);
+      if (!targetUser || targetUser.id !== activeUser.id) {
+        showToast('Cannot apply saved look: it belongs to a different wardrobe profile.');
+        return;
+      }
+      const userWardrobe = allWardrobeItems.filter((i) => (i.userId || 'user_default') === targetUser.id);
+      if (!overridesBelongToWardrobe(look.soloOverrides, userWardrobe)) {
+        showToast('Cannot apply saved look: original garments are no longer in this wardrobe.');
+        return;
+      }
+
+      setPlannerMode('solo');
+      setSelectedOccasionId(look.occasionId);
       setSoloOverrides(look.soloOverrides);
+      setPinnedSoloSlots({});
       setPermutationIndex(0);
-    } else {
-      setMaleOverrides(look.maleOverrides);
-      setFemaleOverrides(look.femaleOverrides);
-      setCouplePermutationIndex(0);
+      showToast(`Applied saved look: ${look.title}`);
+      return;
     }
-    showToast(`Applied saved look: ${look.title}`);
+
+    if (!look.maleUserId || !look.femaleUserId) {
+      showToast('Cannot apply saved couple look: missing original profile pair.');
+      return;
+    }
+
+    const originalMale = maleProfiles.find((u) => u.id === look.maleUserId);
+    const originalFemale = femaleProfiles.find((u) => u.id === look.femaleUserId);
+    if (!originalMale || !originalFemale) {
+      showToast('Cannot apply saved couple look: original profile pair is no longer available.');
+      return;
+    }
+
+    const originalMaleItems = allWardrobeItems.filter((i) => i.userId === originalMale.id);
+    const originalFemaleItems = allWardrobeItems.filter((i) => i.userId === originalFemale.id);
+
+    const maleValid = overridesBelongToWardrobe(look.maleOverrides, originalMaleItems);
+    const femaleValid = overridesBelongToWardrobe(look.femaleOverrides, originalFemaleItems);
+
+    if (!maleValid || !femaleValid) {
+      showToast('Cannot apply saved couple look: original garments were deleted or moved.');
+      return;
+    }
+
+    setPlannerMode('couple');
+    setSelectedOccasionId(look.occasionId);
+    setSelectedMaleId(originalMale.id);
+    setSelectedFemaleId(originalFemale.id);
+    setMaleOverrides(look.maleOverrides);
+    setFemaleOverrides(look.femaleOverrides);
+    setPinnedMaleSlots({});
+    setPinnedFemaleSlots({});
+    setCouplePermutationIndex(0);
+    showToast(`Applied saved couple look for ${originalMale.name} & ${originalFemale.name}`);
   };
 
   const handleDeleteSavedLook = (id: string) => {
@@ -767,10 +835,20 @@ export const WeeklyPlanner: React.FC<WeeklyPlannerProps> = ({
 
   const visibleSavedLooks = useMemo(
     () =>
-      savedLooks.filter((l) =>
-        plannerMode === 'solo' ? l.mode === 'solo' && l.userId === activeUser.id : l.mode === 'couple'
-      ),
-    [savedLooks, plannerMode, activeUser.id]
+      savedLooks.filter((l) => {
+        if (plannerMode === 'solo') {
+          return l.mode === 'solo' && l.userId === activeUser.id;
+        }
+        if (!selectedMaleUser || !selectedFemaleUser) return false;
+        return (
+          l.mode === 'couple' &&
+          Boolean(l.maleUserId) &&
+          Boolean(l.femaleUserId) &&
+          l.maleUserId === selectedMaleUser.id &&
+          l.femaleUserId === selectedFemaleUser.id
+        );
+      }),
+    [savedLooks, plannerMode, activeUser.id, selectedMaleUser, selectedFemaleUser]
   );
 
   // Try one of the 5 Foolproof Formulas from the active user's closet

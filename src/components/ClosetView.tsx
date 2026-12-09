@@ -19,6 +19,8 @@ import {
   OccasionType,
   PatternType,
   UserProfile,
+  inferCategoryFromSubCategory,
+  isValidSubCategory,
 } from '../types/wardrobe';
 
 interface ClosetViewProps {
@@ -612,17 +614,12 @@ export const ClosetView: React.FC<ClosetViewProps> = ({
                   value={editingItem.subCategory}
                   onChange={(e) => {
                     const sub = e.target.value as GarmentSubCategory;
-                    let cat: GarmentCategory = 'top';
-                    if (['trousers', 'chinos', 'jeans', 'skirt', 'pyjama_dhoti'].includes(sub)) cat = 'bottom';
-                    if (
-                      ['dress_shoes', 'loafers', 'heels', 'flats', 'sneakers', 'boots', 'traditional_footwear'].includes(
-                        sub
-                      )
-                    ) {
-                      cat = 'footwear';
-                    }
-                    if (['belt', 'watch', 'socks'].includes(sub)) cat = 'accessory';
-                    setEditingItem({ ...editingItem, subCategory: sub, category: cat });
+                    if (!isValidSubCategory(sub)) return;
+                    setEditingItem({
+                      ...editingItem,
+                      subCategory: sub,
+                      category: inferCategoryFromSubCategory(sub),
+                    });
                   }}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 >

@@ -42,6 +42,46 @@ export type GarmentSubCategory =
   | 'watch'
   | 'socks';
 
+export const SUBCATEGORY_TO_CATEGORY: Record<GarmentSubCategory, GarmentCategory> = {
+  formal_shirt: 'top',
+  tshirt: 'top',
+  polo: 'top',
+  blouse: 'top',
+  kurta: 'top',
+  nehru_jacket: 'top',
+  sherwani: 'top',
+  saree_lehenga: 'top',
+  blazer: 'top',
+  dress: 'top',
+  trousers: 'bottom',
+  chinos: 'bottom',
+  jeans: 'bottom',
+  skirt: 'bottom',
+  pyjama_dhoti: 'bottom',
+  dress_shoes: 'footwear',
+  loafers: 'footwear',
+  heels: 'footwear',
+  flats: 'footwear',
+  sneakers: 'footwear',
+  traditional_footwear: 'footwear',
+  boots: 'footwear',
+  belt: 'accessory',
+  watch: 'accessory',
+  socks: 'accessory',
+};
+
+export function isValidCategory(value: unknown): value is GarmentCategory {
+  return value === 'top' || value === 'bottom' || value === 'footwear' || value === 'accessory';
+}
+
+export function isValidSubCategory(value: unknown): value is GarmentSubCategory {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(SUBCATEGORY_TO_CATEGORY, value);
+}
+
+export function inferCategoryFromSubCategory(subCategory: GarmentSubCategory): GarmentCategory {
+  return SUBCATEGORY_TO_CATEGORY[subCategory];
+}
+
 export type FormalityLevel = 'formal' | 'smart_casual' | 'casual';
 
 export type OccasionType =
@@ -131,7 +171,7 @@ export interface AnalysisResult {
   confidence: number;
   aspectRatio: number;
   dominantHsl: { h: number; s: number; l: number };
-  engineUsed?: 'vision_ml' | 'on_device_ml';
+  engineUsed?: 'on_device_ml';
   reason?: string;
 }
 

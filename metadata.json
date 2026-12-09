@@ -1,6 +1,6 @@
 {
   "name": "Sartorial by Ashu",
-  "description": "Offline-first personal and couple wardrobe stylist with vision ML garment classification, HSL color & pattern matching, interactive outfit remixing, and curated dress code planning.",
+  "description": "100% offline personal and couple wardrobe stylist with multi-scale on-device computer vision, HSL color & pattern matching, interactive outfit remixing, and curated dress code planning.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
