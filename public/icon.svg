@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="128" fill="#0f172a"/>
+  <!-- Elegant tailored hanger & garment silhouette -->
+  <path d="M256 120 C240 120 228 132 228 148 C228 160 236 170 248 174 L248 190 L130 260 C118 267 114 282 122 294 C128 302 138 306 148 306 L364 306 C374 306 384 302 390 294 C398 282 394 267 382 260 L264 190 L264 174 C276 170 284 160 284 148 C284 132 272 120 256 120 Z" fill="#d97706" />
+  <path d="M180 340 L332 340 M210 380 L302 380" stroke="#f8fafc" stroke-width="14" stroke-linecap="round" opacity="0.8" />
+  <circle cx="256" cy="148" r="10" fill="#0f172a" />
+</svg>
